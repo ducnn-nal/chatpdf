@@ -1,0 +1,103 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: chatpdf_postgres
+    environment:
+      POSTGRES_USER: chatpdf
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      POSTGRES_DB: chatpdf
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U chatpdf"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  docling:
+    build:
+      context: ./docling-service
+      dockerfile: Dockerfile
+    container_name: chatpdf_docling
+    ports:
+      - "5555:5555"
+    volumes:
+      - uploads_data:/app/uploads
+      - hf_cache:/root/.cache/huggingface
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:5555/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: chatpdf_backend
+    environment:
+      - DATABASE_URL=postgres://chatpdf:${POSTGRES_PASSWORD}@postgres:5432/chatpdf?sslmode=disable
+      - PORT=8080
+      - UPLOAD_DIR=/app/uploads
+      # OpenAI (leave empty to use Ollama)
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      # Gemini (leave empty to use Ollama)
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      # Ollama (leave empty to use OpenAI)
+      - OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-}
+      - EMBEDDING_MODEL=${EMBEDDING_MODEL:-}
+      - CHAT_MODEL=${CHAT_MODEL:-}
+      - PREMIUM_CHAT_MODEL=${PREMIUM_CHAT_MODEL:-}
+      - EMBEDDING_DIMS=${EMBEDDING_DIMS:-}
+      - DOCLING_URL=${DOCLING_URL:-http://docling:5555}
+      # Auth
+      - JWT_SECRET=${JWT_SECRET:?JWT_SECRET is required}
+      - GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID:-}
+      - GOOGLE_CLIENT_SECRET=${GOOGLE_CLIENT_SECRET:-}
+      - GOOGLE_REDIRECT_URI=${GOOGLE_REDIRECT_URI:-http://localhost:8080/api/auth/google/callback}
+      - FRONTEND_URL=${FRONTEND_URL:-http://localhost:3000}
+    ports:
+      - "8080:8080"
+    volumes:
+      - uploads_data:/app/uploads
+    depends_on:
+      postgres:
+        condition: service_healthy
+      docling:
+        condition: service_started
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: chatpdf_frontend
+    environment:
+      - NEXT_PUBLIC_API_URL=http://localhost:8080
+    ports:
+      - "3000:3000"
+    depends_on:
+      - backend
+
+  # Optional: local LLM via Ollama (no API key needed)
+  # Enable with: docker compose --profile ollama up
+  # After first start, pull models:
+  #   docker exec chatpdf_ollama ollama pull nomic-embed-text
+  #   docker exec chatpdf_ollama ollama pull llama3.2
+  #   docker exec chatpdf_ollama ollama pull qwen2.5:7b
+  ollama:
+    image: ollama/ollama
+    container_name: chatpdf_ollama
+    profiles: [ollama]
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+
+volumes:
+  postgres_data:
+  uploads_data:
+  ollama_data:
+  hf_cache:

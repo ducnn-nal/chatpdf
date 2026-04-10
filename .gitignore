@@ -1,0 +1,10 @@
+node_modules
+.next
+*.orig
+Copilot-Processing.md
+
+# macOS system files
+.DS_Store
+
+# env files (can opt-in for committing if needed)
+.env*
